@@ -19,7 +19,7 @@ use crate::{
         events::{EventField, EventFormat},
         state::supergraph_state::OperationKind,
     },
-    telemetry::{logging::targets, metrics::Metrics},
+    telemetry::{logging::targets, TelemetryContext},
 };
 
 use super::{
@@ -30,6 +30,7 @@ use super::{
         parse_operation, InputObjects,
     },
     event_provider::EventProvider,
+    subscription_buffer,
 };
 
 pub(super) struct EventGraph {
@@ -37,7 +38,8 @@ pub(super) struct EventGraph {
     pub fields: HashMap<String, (Arc<EventField>, Arc<dyn EventProvider>)>,
     pub schema: Arc<SchemaMetadata>,
     pub input_objects: Arc<InputObjects>,
-    pub metrics: Arc<Metrics>,
+    pub telemetry_context: Arc<TelemetryContext>,
+    pub buffer_capacity: usize,
 }
 
 pub(super) struct EventExecutor {
@@ -128,14 +130,15 @@ impl EventExecutor {
             None => subscribe.await?,
         };
         let variables = operation.variables;
-        Ok(Box::pin(async_stream::try_stream! {
+        let source = Box::pin(async_stream::try_stream! {
             // reborrow the owned document inside the stream rather than cloning the selection tree
             let operation = Operation { document: &document, variables };
             let schema = &graph.schema;
             let (key, group) = operation.subscription_field(schema, &root)?;
             let field = group[0];
             let field_type = schema.get_type_fields(&root).and_then(|fields| fields.get(&field.name));
-            let _active = graph.metrics.subscriptions.active_subgraph_operation(&graph.name);
+            let subscriptions = &graph.telemetry_context.metrics.subscriptions;
+            let _active = subscriptions.active_subgraph_operation(&graph.name);
             let interface_objects = BTreeSet::new();
             while let Some(message) = messages.next().await {
                 let bytes = message?;
@@ -154,11 +157,19 @@ impl EventExecutor {
                 if let Some(response) = response {
                     yield response;
                 } else {
-                    graph.metrics.subscriptions.record_event_dropped(&graph.name);
+                    subscriptions.record_event_dropped(&graph.name);
                     tracing::debug!(target: targets::EXECUTOR, subgraph = %graph.name, field = %field.name, "dropped undecodable or unmappable subscription event");
                 }
             }
-        }))
+        });
+        Ok(subscription_buffer::buffered_results(
+            source,
+            self.graph.buffer_capacity,
+            self.graph.telemetry_context.clone(),
+            subscription_buffer::EVENTS,
+            self.graph.name.clone(),
+            String::new(),
+        ))
     }
 }
 
@@ -167,8 +178,10 @@ mod tests {
     use super::*;
     use crate::{
         executor::{
+            execution::error::{IntoPlanExecutionError, LazyPlanContext},
             executors::event_provider::EventProviderError,
             introspection::schema::SchemaWithMetadata,
+            response::graphql_error::GraphQLError,
         },
         query_planner::{
             connectors::{
@@ -186,6 +199,7 @@ mod tests {
     enum TestProvider {
         Online,
         Offline,
+        Disconnect,
     }
 
     #[async_trait]
@@ -195,10 +209,17 @@ mod tests {
             _: &[String],
         ) -> Result<BoxStream<'static, Result<Bytes, EventProviderError>>, EventProviderError>
         {
-            if matches!(self, Self::Offline) {
-                return Err(EventProviderError("unavailable".into()));
+            let event = Bytes::from_static(br#"{"__typename":"Stock","id":7}"#);
+            match self {
+                Self::Offline => Err(EventProviderError("unavailable".into())),
+                Self::Online => Ok(futures::stream::iter([Ok(event)]).boxed()),
+                Self::Disconnect => Ok(futures::stream::iter([
+                    Ok(event.clone()),
+                    Ok(event),
+                    Err(EventProviderError("disconnected".into())),
+                ])
+                .boxed()),
             }
-            Ok(futures::stream::iter([Ok(r#"{"__typename":"Stock","id":7}"#.into())]).boxed())
         }
     }
 
@@ -221,7 +242,11 @@ mod tests {
                 fields: HashMap::from([("asset".into(), (Arc::new(field), provider))]),
                 schema: Arc::new(schema),
                 input_objects: Default::default(),
-                metrics: Arc::new(Metrics::new(None)),
+                telemetry_context: Arc::new(TelemetryContext::from_propagation_config(
+                    &Default::default(),
+                    &Default::default(),
+                )),
+                buffer_capacity: 1,
             }),
             context: Default::default(),
         };
@@ -249,6 +274,32 @@ mod tests {
         let error = executor.subscribe(request, None).await.err().unwrap();
         assert_eq!(<&str>::from(&error), "EVENT_PROVIDER_ERROR");
         insta::assert_snapshot!(error, @"Event provider failed: unavailable");
+    }
+
+    #[ntex::test]
+    async fn drops_excess_messages_but_delivers_one_terminal_provider_error() {
+        let (executor, request) = subscription(TestProvider::Disconnect);
+        let mut stream = executor.subscribe(request, None).await.unwrap();
+        stream.next().await.unwrap().unwrap();
+        let error = stream
+            .next()
+            .await
+            .unwrap()
+            .with_plan_context(LazyPlanContext {
+                subgraph_name: || Some(executor.graph.name.clone()),
+                affected_path: || None,
+            })
+            .unwrap_err();
+        insta::assert_json_snapshot!(GraphQLError::from(&error), @r#"
+        {
+          "message": "Event provider failed: disconnected",
+          "extensions": {
+            "code": "EVENT_PROVIDER_ERROR",
+            "service": "events"
+          }
+        }
+        "#);
+        assert!(stream.next().await.is_none());
     }
 
     #[ntex::test]
