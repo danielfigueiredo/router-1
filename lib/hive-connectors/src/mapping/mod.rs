@@ -18,8 +18,8 @@ pub use parser::ParseError;
 pub(crate) use parser::MAX_DEPTH;
 pub use shape::{OutputShape, VariablePath};
 pub use template::{
-    has_dot_segments, validate_http_origin, RenderError, StringTemplate, TemplateMode, UrlKind,
-    URL_COMPONENT,
+    has_dot_segments, validate_http_origin, ChannelError, RenderError, StringTemplate,
+    TemplateMode, UrlKind, URL_COMPONENT,
 };
 
 /// A connector mapping parsed for its declared Connect specification version.

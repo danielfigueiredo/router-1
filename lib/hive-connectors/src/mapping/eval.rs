@@ -52,10 +52,15 @@ impl Selection {
     pub fn apply_event<'a>(
         &self,
         input: &'a Value,
-        variables: &Variables<'_>,
+        variables: &'a Variables<'_>,
     ) -> Option<Cow<'a, Value>> {
         if matches!(&self.0, Expr::Path(Head::Dollar, steps, None) if steps.is_empty()) {
             return Some(Cow::Borrowed(input));
+        }
+        if let Expr::Path(Head::Variable(name), steps, None) = &self.0 {
+            if let [Step::Key(key)] = steps.as_slice() {
+                return variables.get(name)?.get(key).map(Cow::Borrowed);
+            }
         }
         let mut problems = 0;
         let value = self.evaluate(input, variables, &mut problems, true)?;
