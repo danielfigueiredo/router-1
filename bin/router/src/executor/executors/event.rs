@@ -127,7 +127,6 @@ impl EventExecutor {
             Some(timeout) => tokio::time::timeout(timeout, subscribe).await.map_err(super::error::SubgraphExecutorError::from)??,
             None => subscribe.await?,
         };
-        tracing::debug!(target: targets::EXECUTOR, subgraph = %graph.name, field = %field.name, "subscribed to event channels");
         let variables = operation.variables;
         Ok(Box::pin(async_stream::try_stream! {
             // reborrow the owned document inside the stream rather than cloning the selection tree
