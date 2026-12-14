@@ -144,6 +144,21 @@ fn bounded_parser_nesting() {
 }
 
 #[test]
+fn events_preserve_nullable_objects_and_list_items() {
+    let selection = Selection::parse("id instrument { id } instruments { id }", V0_4).unwrap();
+    for input in [
+        json!({"id": 1, "instrument": null}),
+        json!({"id": 1}),
+        json!({"id": 1, "instruments": [null, {"id": 2}]}),
+    ] {
+        assert_eq!(
+            selection.apply_event(&input, &Variables::default()),
+            Some(input)
+        );
+    }
+}
+
+#[test]
 fn selection_values() {
     let nested = json!({"items": [{"name": "a"}], "name": "outer"});
     for (version, text, input, output, problems) in [

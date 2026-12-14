@@ -282,6 +282,9 @@ impl Eval<'_> {
             self.remaining = 0;
             return Value::Null;
         }
+        if self.partial_objects && scope.at.is_null() {
+            return Value::Null;
+        }
         if let Value::Array(values) = scope.at {
             self.array_depth += 1;
             let output = values
