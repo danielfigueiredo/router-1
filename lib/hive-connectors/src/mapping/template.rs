@@ -155,7 +155,10 @@ impl StringTemplate {
             match part {
                 Part::Text(literal) => text.push_str(literal),
                 Part::Expression { start, selection } => {
-                    match selection.apply_event(&Value::Null, variables) {
+                    match selection
+                        .apply_event(&Value::Null, variables)
+                        .map(std::borrow::Cow::into_owned)
+                    {
                         Some(Value::Array(items)) => {
                             if list.is_some() {
                                 return Err(RenderError {

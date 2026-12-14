@@ -49,10 +49,17 @@ impl Selection {
     }
 
     /// Events may omit object fields, but other mapping failures invalidate the message.
-    pub fn apply_event(&self, input: &Value, variables: &Variables<'_>) -> Option<Value> {
+    pub fn apply_event<'a>(
+        &self,
+        input: &'a Value,
+        variables: &Variables<'_>,
+    ) -> Option<Cow<'a, Value>> {
+        if matches!(&self.0, Expr::Path(Head::Dollar, steps, None) if steps.is_empty()) {
+            return Some(Cow::Borrowed(input));
+        }
         let mut problems = 0;
         let value = self.evaluate(input, variables, &mut problems, true)?;
-        (problems == 0).then_some(value)
+        (problems == 0).then_some(Cow::Owned(value))
     }
 
     fn evaluate(
