@@ -78,6 +78,12 @@ impl Selection {
         self.reads(ReadMode::Dependencies).paths
     }
 
+    /// Collects event inputs, including unrecognized variables. For channel templates,
+    /// the empty variable name identifies reads of the unavailable event payload.
+    pub fn event_variable_paths(&self, channel: bool) -> BTreeSet<VariablePath> {
+        self.reads(ReadMode::Event { channel }).paths
+    }
+
     pub(crate) fn selection_inputs(&self) -> BTreeSet<VariablePath> {
         self.reads(ReadMode::Selection).paths
     }
@@ -203,7 +209,11 @@ impl Selection {
             ..Reads::default()
         };
         // the implicit response body has no variable name
-        let root = (mode != ReadMode::Dependencies).then(|| VariablePath {
+        let root = (!matches!(
+            mode,
+            ReadMode::Dependencies | ReadMode::Event { channel: false }
+        ))
+        .then(|| VariablePath {
             variable: String::new(),
             path: Vec::new(),
         });
@@ -604,6 +614,9 @@ impl Method {
 enum ReadMode {
     #[default]
     Dependencies,
+    Event {
+        channel: bool,
+    },
     Selection,
     Expression {
         early: bool,
