@@ -131,7 +131,7 @@ impl StringTemplate {
     }
 
     /// Iterates over the embedded selections in order of appearance.
-    pub(crate) fn expressions(&self) -> impl Iterator<Item = &Selection> {
+    pub fn expressions(&self) -> impl Iterator<Item = &Selection> {
         self.expressions_with_offsets()
             .map(|(_, selection)| selection)
     }
@@ -140,6 +140,48 @@ impl StringTemplate {
         self.parts.iter().filter_map(|part| match part {
             Part::Expression { start, selection } => Some((*start, selection)),
             Part::Text(_) => None,
+        })
+    }
+
+    /// Renders a channel for each item of a single list expression. Missing or invalid
+    /// expressions suppress the channel instead of substituting an empty string.
+    pub fn render_channels(
+        &self,
+        variables: &Variables<'_>,
+    ) -> Result<Vec<String>, RenderError> {
+        let mut text = String::new();
+        let mut list = None;
+        for part in &self.parts {
+            match part {
+                Part::Text(literal) => text.push_str(literal),
+                Part::Expression { start, selection } => {
+                    match selection.apply(&Value::Null, variables, &mut 0) {
+                        Some(Value::Array(items)) => {
+                            if list.is_some() {
+                                return Err(RenderError {
+                                    offset: *start,
+                                    reason: "multiple lists",
+                                });
+                            }
+                            list = Some((std::mem::take(&mut text), items));
+                        }
+                        None | Some(Value::Null) => return Ok(Vec::new()),
+                        Some(value) => match scalar_string(&value) {
+                            Ok(value) => text.push_str(&value),
+                            Err(_) => return Ok(Vec::new()),
+                        },
+                    }
+                }
+            }
+        }
+        Ok(match list {
+            None => vec![text],
+            Some((prefix, items)) => items
+                .iter()
+                .filter(|item| !item.is_null())
+                .filter_map(|item| scalar_string(item).ok())
+                .map(|item| format!("{prefix}{item}{text}"))
+                .collect(),
         })
     }
 

@@ -63,6 +63,16 @@ impl Selection {
         self.shape_with_variables(Vec::new(), false)
     }
 
+    /// Returns the argument name when the expression reads `$args.name` directly.
+    pub fn direct_argument(&self) -> Option<&str> {
+        if let Expr::Path(Head::Variable(name), steps, None) = &self.0 {
+            if let [Step::Key(key)] = steps.as_slice() {
+                return (name == "args").then_some(key);
+            }
+        }
+        None
+    }
+
     /// Collects the paths that this selection may read from its external variables.
     pub fn variable_paths(&self) -> BTreeSet<VariablePath> {
         self.reads(ReadMode::Dependencies).paths

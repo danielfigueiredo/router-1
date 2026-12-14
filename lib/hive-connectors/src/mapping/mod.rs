@@ -10,6 +10,7 @@ mod tests;
 
 use serde_json::Value;
 
+pub use super::expand::output_items;
 use super::ConnectVersion;
 pub use eval::Variables;
 pub use methods::scalar_string;
