@@ -59,8 +59,8 @@ impl ConnectorExecutor {
 }
 
 pub(in crate::executor::executors) struct Operation<'a> {
-    document: &'a gql::Document,
-    variables: Map<String, Value>,
+    pub(in crate::executor::executors) document: &'a gql::Document,
+    pub(in crate::executor::executors) variables: Map<String, Value>,
 }
 
 impl<'doc> Operation<'doc> {
