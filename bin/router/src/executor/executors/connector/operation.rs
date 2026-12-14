@@ -12,22 +12,23 @@ use crate::executor::{
     introspection::schema::{FieldNullability, FieldTypeInfo, SchemaMetadata},
     response::graphql_error::{GraphQLError, GraphQLErrorPath, GraphQLErrorPathSegment},
 };
+use crate::query_planner::state::supergraph_state::OperationKind;
 
 use super::{ConnectorExecutor, ConnectorFailure, InputObjects, Invocation};
 
 /// Collects the objects of an abstract type in a connector result that the operation needs
 /// the concrete type of (it selects `__typename`), but whose `__typename` the connector
 /// selection did not map to a possible type. Those objects are projected as `null`.
-pub(super) struct Untyped<'a> {
+pub(in crate::executor::executors) struct Untyped<'a> {
     /// `@interfaceObject` types never get a concrete `__typename` from the connector, so they
     /// are not collected.
     interface_objects: &'a BTreeSet<String>,
     /// Each object's path, relative to the projected value, and what is wrong with it.
-    pub(super) found: Vec<(GraphQLErrorPath, String)>,
+    pub(in crate::executor::executors) found: Vec<(GraphQLErrorPath, String)>,
 }
 
 impl<'a> Untyped<'a> {
-    pub(super) fn new(interface_objects: &'a BTreeSet<String>) -> Self {
+    pub(in crate::executor::executors) fn new(interface_objects: &'a BTreeSet<String>) -> Self {
         Self {
             interface_objects,
             found: Vec::new(),
@@ -57,16 +58,15 @@ impl ConnectorExecutor {
     }
 }
 
-pub(super) struct Operation<'a> {
+pub(in crate::executor::executors) struct Operation<'a> {
     document: &'a gql::Document,
     variables: Map<String, Value>,
 }
 
 impl<'doc> Operation<'doc> {
-    pub(super) fn new(
-        document: &'doc gql::Document,
+    pub(in crate::executor::executors) fn request_variables(
         request: &SubgraphExecutionRequest<'_>,
-    ) -> Result<Self, ConnectorFailure> {
+    ) -> Result<Map<String, Value>, ConnectorFailure> {
         let mut variables = Map::new();
         if let Some(values) = &request.variables {
             for (&name, value) in values {
@@ -82,6 +82,13 @@ impl<'doc> Operation<'doc> {
                 );
             }
         }
+        Ok(variables)
+    }
+
+    pub(in crate::executor::executors) fn new(
+        document: &'doc gql::Document,
+        variables: Map<String, Value>,
+    ) -> Result<Self, ConnectorFailure> {
         let mut operation = Self {
             document,
             variables,
@@ -102,9 +109,16 @@ impl<'doc> Operation<'doc> {
         Ok(operation)
     }
 
-    pub(super) fn root(
+    pub(in crate::executor::executors) fn root(
         &self,
-    ) -> Result<(bool, &gql::SelectionSet, &[gql::VariableDefinition]), ConnectorFailure> {
+    ) -> Result<
+        (
+            OperationKind,
+            &gql::SelectionSet,
+            &[gql::VariableDefinition],
+        ),
+        ConnectorFailure,
+    > {
         let operation = self
             .document
             .definitions
@@ -115,16 +129,24 @@ impl<'doc> Operation<'doc> {
             })
             .ok_or(ConnectorFailure::Request)?;
         match operation {
-            gql::OperationDefinition::SelectionSet(selection) => Ok((false, selection, &[])),
-            gql::OperationDefinition::Query(query) => {
-                Ok((false, &query.selection_set, &query.variable_definitions))
+            gql::OperationDefinition::SelectionSet(selection) => {
+                Ok((OperationKind::Query, selection, &[]))
             }
+            gql::OperationDefinition::Query(query) => Ok((
+                OperationKind::Query,
+                &query.selection_set,
+                &query.variable_definitions,
+            )),
             gql::OperationDefinition::Mutation(mutation) => Ok((
-                true,
+                OperationKind::Mutation,
                 &mutation.selection_set,
                 &mutation.variable_definitions,
             )),
-            gql::OperationDefinition::Subscription(_) => Err(ConnectorFailure::Request),
+            gql::OperationDefinition::Subscription(sub) => Ok((
+                OperationKind::Subscription,
+                &sub.selection_set,
+                &sub.variable_definitions,
+            )),
         }
     }
 
@@ -170,7 +192,7 @@ impl<'doc> Operation<'doc> {
         })
     }
 
-    pub(super) fn fields<'a>(
+    pub(in crate::executor::executors) fn fields<'a>(
         &'a self,
         selections: impl IntoIterator<Item = &'a gql::SelectionSet>,
         schema: &SchemaMetadata,
@@ -231,7 +253,7 @@ impl<'doc> Operation<'doc> {
         fields
     }
 
-    pub(super) fn arguments(
+    pub(in crate::executor::executors) fn arguments(
         &self,
         field: &gql::Field,
         definitions: &[InputValue],
@@ -256,7 +278,7 @@ impl<'doc> Operation<'doc> {
         )
     }
 
-    pub(super) fn project(
+    pub(in crate::executor::executors) fn project(
         &self,
         data: &Value,
         fields: &[&gql::Field],
