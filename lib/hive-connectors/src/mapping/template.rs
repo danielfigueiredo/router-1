@@ -155,7 +155,7 @@ impl StringTemplate {
             match part {
                 Part::Text(literal) => text.push_str(literal),
                 Part::Expression { start, selection } => {
-                    match selection.apply(&Value::Null, variables, &mut 0) {
+                    match selection.apply_event(&Value::Null, variables) {
                         Some(Value::Array(items)) => {
                             if list.is_some() {
                                 return Err(RenderError {

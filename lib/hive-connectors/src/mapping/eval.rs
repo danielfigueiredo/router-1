@@ -45,12 +45,30 @@ impl Selection {
         variables: &Variables<'_>,
         problems: &mut usize,
     ) -> Option<Value> {
+        self.evaluate(input, variables, problems, false)
+    }
+
+    /// Events may omit object fields, but other mapping failures invalidate the message.
+    pub fn apply_event(&self, input: &Value, variables: &Variables<'_>) -> Option<Value> {
+        let mut problems = 0;
+        let value = self.evaluate(input, variables, &mut problems, true)?;
+        (problems == 0).then_some(value)
+    }
+
+    fn evaluate(
+        &self,
+        input: &Value,
+        variables: &Variables<'_>,
+        problems: &mut usize,
+        partial_objects: bool,
+    ) -> Option<Value> {
         let mut eval = Eval {
             variables,
             locals: Vec::new(),
             remaining: 64 * 1024 * 1024,
             array_depth: 0,
             problems: 0,
+            partial_objects,
         };
         let value = eval.expr(&self.0, Scope::root(input));
         *problems += eval.problems;
@@ -87,6 +105,7 @@ pub(super) struct Eval<'a> {
     remaining: usize,
     array_depth: usize,
     pub(super) problems: usize,
+    partial_objects: bool,
 }
 
 // charge materialized values, including repeated copies of a local and stringified json
@@ -246,7 +265,7 @@ impl Eval<'_> {
                     .collect(),
             )));
         }
-        let report_missing = !optional || !input.is_object();
+        let report_missing = !(optional || self.partial_objects) || !input.is_object();
         let result = match input {
             Cow::Borrowed(input) => input.get(key).map(Cow::Borrowed),
             Cow::Owned(Value::Object(mut fields)) => fields.swap_remove(key).map(Cow::Owned),
