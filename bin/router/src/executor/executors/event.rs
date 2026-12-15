@@ -82,12 +82,10 @@ impl EventExecutor {
         timeout: Option<Duration>,
     ) -> Result<BoxStream<'static, Result<SubgraphResponse<'static>, Error>>, Error> {
         let document = parse_operation(request.query).ok_or(Error::EventInvalidOperation)?;
-        let variables =
-            Operation::request_variables(&request).map_err(|_| Error::EventInvalidOperation)?;
         let paths = request.custom_scalar_paths.cloned();
         let graph = self.graph.clone();
         let operation =
-            Operation::new(&document, variables).map_err(|_| Error::EventInvalidOperation)?;
+            Operation::new(&document, &request).map_err(|_| Error::EventInvalidOperation)?;
         let root = graph
             .schema
             .subscription_type_name

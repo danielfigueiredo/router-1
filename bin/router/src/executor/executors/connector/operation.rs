@@ -64,9 +64,10 @@ pub(in crate::executor::executors) struct Operation<'a> {
 }
 
 impl<'doc> Operation<'doc> {
-    pub(in crate::executor::executors) fn request_variables(
+    pub(in crate::executor::executors) fn new(
+        document: &'doc gql::Document,
         request: &SubgraphExecutionRequest<'_>,
-    ) -> Result<Map<String, Value>, ConnectorFailure> {
+    ) -> Result<Self, ConnectorFailure> {
         let mut variables = Map::new();
         if let Some(values) = &request.variables {
             for (&name, value) in values {
@@ -82,13 +83,6 @@ impl<'doc> Operation<'doc> {
                 );
             }
         }
-        Ok(variables)
-    }
-
-    pub(in crate::executor::executors) fn new(
-        document: &'doc gql::Document,
-        variables: Map<String, Value>,
-    ) -> Result<Self, ConnectorFailure> {
         let mut operation = Self {
             document,
             variables,
