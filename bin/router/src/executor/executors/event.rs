@@ -125,12 +125,25 @@ impl EventExecutor {
             return Err(Error::EventNoChannels);
         }
         let subscribe = provider.subscribe(&channels);
-        let mut messages = match timeout {
-            Some(timeout) => tokio::time::timeout(timeout, subscribe).await.map_err(super::error::SubgraphExecutorError::from)??,
+        let messages = match timeout {
+            Some(timeout) => tokio::time::timeout(timeout, subscribe)
+                .await
+                .map_err(super::error::SubgraphExecutorError::from)??,
             None => subscribe.await?,
         };
+        let mut messages = subscription_buffer::buffered_results(
+            messages.then(|message| async {
+                tokio::task::consume_budget().await;
+                message
+            }),
+            graph.buffer_capacity,
+            graph.telemetry_context.clone(),
+            subscription_buffer::EVENTS,
+            graph.name.clone(),
+            String::new(),
+        );
         let variables = operation.variables;
-        let source = Box::pin(async_stream::try_stream! {
+        Ok(Box::pin(async_stream::try_stream! {
             // reborrow the owned document inside the stream rather than cloning the selection tree
             let operation = Operation { document: &document, variables };
             let schema = &graph.schema;
@@ -141,7 +154,6 @@ impl EventExecutor {
             let _active = subscriptions.active_subgraph_operation(&graph.name);
             let interface_objects = BTreeSet::new();
             while let Some(message) = messages.next().await {
-                tokio::task::consume_budget().await;
                 let bytes = message?;
                 let response = event.format.decode(&bytes).and_then(|input| {
                     let mapped = event.selection.apply_event(&input, &vars)?;
@@ -162,15 +174,7 @@ impl EventExecutor {
                     tracing::debug!(target: targets::EXECUTOR, subgraph = %graph.name, field = %field.name, "dropped undecodable or unmappable subscription event");
                 }
             }
-        });
-        Ok(subscription_buffer::buffered_results(
-            source,
-            self.graph.buffer_capacity,
-            self.graph.telemetry_context.clone(),
-            subscription_buffer::EVENTS,
-            self.graph.name.clone(),
-            String::new(),
-        ))
+        }))
     }
 }
 
@@ -202,6 +206,7 @@ mod tests {
         Offline,
         Disconnect,
         Flood(tokio::sync::watch::Sender<usize>),
+        InvalidThenValid,
     }
 
     #[async_trait]
@@ -220,6 +225,9 @@ mod tests {
                         Ok(Bytes::new())
                     }))
                     .boxed())
+                }
+                Self::InvalidThenValid => {
+                    Ok(futures::stream::iter([Ok(Bytes::new()), Ok(event)]).boxed())
                 }
                 Self::Offline => Err(EventProviderError("unavailable".into())),
                 Self::Online => Ok(futures::stream::iter([Ok(event)]).boxed()),
@@ -296,6 +304,14 @@ mod tests {
         drop(stream);
         while progress.changed().await.is_ok() {}
         assert!(*progress.borrow() < 4096);
+    }
+
+    #[ntex::test]
+    async fn buffers_raw_messages_before_decoding() {
+        let (executor, request) = subscription(TestProvider::InvalidThenValid);
+        let mut stream = executor.subscribe(request, None).await.unwrap();
+        // the invalid first message fills the only slot, so the valid one is dropped
+        assert!(stream.next().await.is_none());
     }
 
     #[ntex::test]
