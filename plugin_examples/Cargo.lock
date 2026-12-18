@@ -9493,6 +9493,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "websocket-connection-init-plugin-example"
+version = "0.0.1"
+dependencies = [
+ "e2e",
+ "futures",
+ "hive-router",
+ "serde",
+]
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
