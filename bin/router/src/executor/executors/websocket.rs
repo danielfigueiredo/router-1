@@ -144,6 +144,7 @@ impl SubgraphExecutor for WsSubgraphExecutor {
                         return Err(SubgraphExecutorError::WebSocketHandshakeFailure(
                             endpoint.to_string(),
                             e.to_string(),
+                            e.close_code(),
                         ));
                     }
                 };
@@ -264,6 +265,7 @@ impl SubgraphExecutor for WsSubgraphExecutor {
                     let _ = tx.try_send(Err(SubgraphExecutorError::WebSocketHandshakeFailure(
                         endpoint.to_string(),
                         e.to_string(),
+                        e.close_code(),
                     )));
                     return;
                 }
