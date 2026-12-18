@@ -782,6 +782,29 @@ headers:
     }
 
     #[ntex::test]
+    async fn the_hooks_get_the_configured_connection_init_timeout() {
+        let router = router(
+            None,
+            "supergraph.graphql",
+            &["test_end_recorder", "test_pending"],
+            "    connection_init_timeout: 2s",
+        )
+        .await;
+        let mut client = connect(&router).await;
+        client.send_init(Some(r#"{"id":"configured"}"#)).await;
+        wait_for("pending configured").await;
+
+        // well under the 10 seconds default, so only the configured timeout closes it in time
+        let close = tokio::time::timeout(Duration::from_secs(6), client.until_close())
+            .await
+            .expect("the hooks were not cut at the configured connection_init_timeout");
+        drop(client);
+        assert!(close.texts.is_empty(), "never acknowledged: {close:?}");
+        assert_eq!(close.code, Some(4504), "{close:?}");
+        wait_for("dropped configured").await;
+    }
+
+    #[ntex::test]
     async fn the_hooks_do_not_run_when_the_subprotocol_is_refused() {
         let router = router(None, "supergraph.graphql", &["test_end_recorder"], "").await;
 

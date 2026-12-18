@@ -26,7 +26,7 @@ use crate::executor::executors::graphql_transport_ws::{
 };
 use crate::executor::executors::websocket_common::{
     close_unresponsive_peer, handshake_timeout, parse_frame_to_text, ping_until_unresponsive,
-    FrameNotParsedToText, HeartbeatEnd, WsState, HANDSHAKE_TIMEOUT,
+    FrameNotParsedToText, HeartbeatEnd, WsState,
 };
 use crate::executor::hooks::on_graphql_params::GraphQLParams;
 use crate::executor::plugin_context::{PluginContext, PluginRequestState, RouterHttpRequest};
@@ -176,7 +176,8 @@ impl WsConnectionService {
                 plugins.clone(),
                 context.clone(),
                 // the timeout the handshake timeout task waits, from about the same moment
-                tokio::time::Instant::now() + HANDSHAKE_TIMEOUT,
+                tokio::time::Instant::now()
+                    + shared_state.router_config.websocket.connection_init_timeout,
             )),
             _ => None,
         };

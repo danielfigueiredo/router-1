@@ -461,7 +461,8 @@ pub async fn execute_query_plan<'exec>(
                 };
                 let result = execute_query_plan_with_data(response.data, opts).await?;
                 return Ok(QueryPlanExecutionResult::Stream(PlanSubscriptionOutput {
-                    body: futures::stream::once(ready(result.body)).boxed(),
+                    body: futures::stream::once(ready(SubscriptionItem::Event(result.body)))
+                        .boxed(),
                     error_count: result.error_count,
                 }));
             }
